@@ -91,7 +91,7 @@ float snowBuries(vec3 p, float d) {
 // its lit band, a little darker and cooler. Its colours are worked out in the hour's light once a frame
 // (SnowPaint below), in the gaps and under a cloud, mixed here by the cloud's shade. Not exposed (the material does that,
 // as for its own).
-// TEMPORARY (#316): snowPaint's colour at 'light' with 'cloud' of a cloud's shade over it, 'stroke' its brush (clamped).
+// snowPaint's colour at 'light' with 'cloud' of a cloud's shade over it, 'stroke' its clamped brush (#316).
 vec3 snowBandsOf(float light, float soft, float stroke, float cloud) {
   light *= uCloudOne; soft *= uCloudOne; stroke *= uCloudOne; cloud *= uCloudOne;
   vec3 lit = mix(mix(uSnowGap[2], uSnowCloud[2], cloud), mix(uSnowGap[3], uSnowCloud[3], cloud), max(stroke, 0.0) * 0.6) * (1.0 - min(stroke, 0.0) * 0.015);
@@ -106,8 +106,7 @@ vec3 snowPaint(float light, float soft, float brush) {
   float t1 = smoothstep(0.30 - soft, 0.30 + soft, light);
   float t2 = smoothstep(0.62 - soft, 0.62 + soft, light);
   vec3 painted = mix(mix(shade, half_, t1), lit, t2);
-  // TEMPORARY (#316): a cast shadow under a cloud softened in its colour, as paintBands does (and from copies, as
-  // bandsOf's).
+  // Half-step cloud-shadow softening (#316): soften a cast shadow under a cloud in its colour, as paintBands does.
   if (gOpen > 0.0) {
     vec3 open = snowBandsOf(gLightOpen, soft, stroke, gCloud);
     vec3 gap = snowBandsOf(gLightGap, soft, stroke, 0.0);

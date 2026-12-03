@@ -27,16 +27,36 @@ function findChrome() {
   throw new Error('No Chromium found: set CHROME_PATH');
 }
 
-export async function launch(): Promise<{ browser: Browser; page: Page }> {
-  const browser = await puppeteer.launch({
-    executablePath: findChrome(), headless: true,
-    args: ['--no-sandbox', ...BACKENDS[process.env.GL_BACKEND || (MAC ? 'metal' : 'vulkan')], '--mute-audio', `--window-size=${WIDTH},${HEIGHT}`],
-  });
+async function setupPage(browser: Browser): Promise<Page> {
   const page = await browser.newPage();
   await page.setViewport({ width: WIDTH, height: HEIGHT, deviceScaleFactor: 1 });
   page.on('console', (m) => { if (m.type() === 'error' || m.type() === 'warn') console.log(`[page ${m.type()}]`, m.text()); });
   page.on('pageerror', (e) => console.log('[page error]', e));
-  return { browser, page };
+  return page;
+}
+
+export async function launch(): Promise<{ browser: Browser; page: Page }> {
+  const browser = await puppeteer.launch({
+    executablePath: findChrome(), headless: true,
+    args: [
+      '--no-sandbox',
+      ...BACKENDS[process.env.GL_BACKEND || (MAC ? 'metal' : 'vulkan')],
+      '--disable-features=BackForwardCache',
+      '--mute-audio',
+      `--window-size=${WIDTH},${HEIGHT}`,
+    ],
+  });
+  return { browser, page: await setupPage(browser) };
+}
+
+/**
+ * Tears down the current tab (dropping its renderer process, WebGL context, VRAM and wind worker) and opens a clean tab.
+ * Prevents multi-shot tool runs from retaining previous scenes in host RAM and VRAM while loading the next query.
+ */
+export async function resetPage(browser: Browser, page: Page): Promise<Page> {
+  await page.goto('about:blank', { waitUntil: 'domcontentloaded' }).catch(() => {});
+  await page.close().catch(() => {});
+  return setupPage(browser);
 }
 
 /** Opens the demo in shot mode with a query and waits for its hooks. */

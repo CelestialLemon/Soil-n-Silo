@@ -1,5 +1,5 @@
 import { CLOUD_MAP_GLSL, MIRROR } from './cloudMap';
-import { UNDER_CLOUD_CAP, UNDER_CLOUD_FADE } from './overcast';
+import { UNDER_CLOUD_CAP } from './overcast';
 import { HIDDEN_DIVE, WATER_MAP_GLSL } from './water';
 
 // Shared GLSL: noise, OKLab colour, and the painted light model every surface uses.
@@ -187,10 +187,9 @@ uniform vec4 uCloudBands;      // under a cloud: the shade's hue (radians from u
 uniform vec2 uCloudTint;       // under a cloud, from the gaps': the lit band's hue (radians, the short way) and the shade's
                                // lean (a storm's, storm.ts; none without one)
 uniform float uLightExposure;  // in the gaps: the exposure, over the grade's
-uniform float uCloudShadow;    // TEMPORARY (#316): the look a cast shadow takes under a cloud, 0 orig, 1 a, 2 b, 3 c (sunVisibility)
-uniform float uCloudOne;       // TEMPORARY (#316): always 1 (see bandsOf)
-uniform float uCloudPart;      // TEMPORARY (#316): how far the candidates apply: 1 while the gaps between the clouds are in the
-                               // sun, easing to 0 as the sky closes (renderer.ts), where they're the old look
+uniform float uCloudOne;       // always 1 (keeps bandsOf copies independent from paintBands' rounding)
+uniform float uCloudPart;      // how far part-cover cloud-shadow softening applies: 1 while gaps are in the sun, easing
+                               // to 0 as the sky closes (renderer.ts), recovering the closed-sky look (#316)
 // The cloud's shade here, 0 in the sun .. 1 under the deepest of it, as strong as the sun is direct.
 float gCloud = 0.0;
 void cloudAt(vec3 p) { gCloud = cloudMapShade(p.xz) * uCloudStrength; }
@@ -201,42 +200,37 @@ float shadeHueHere() { return uShadeHue + uCloudBands.x * gCloud; }
 float litHueHere() { return uLitHue + uCloudTint.x * gCloud; }
 float shadeLeanHere() { return uShadeLean + uCloudTint.y * gCloud; }
 vec3 exposeHere(vec3 c) { return c * mix(uLightExposure, uCloudBands.w, gCloud); }
-// TEMPORARY (#316, sunVisibility): where a cloud softens a cast shadow (candidates b and c), how far the painted colour
-// goes from the shadow's towards the colour there with no shadow (paintBands, snowPaint), the light it would have with
-// none (each material's, gLightOpen), and the light the same shadow has in the gaps between the clouds (gLightGap, c's
-// ceiling); 0 elsewhere: the colour as it was. gVisGap is the sun's visibility in the gaps' light. And gSunVis is the
-// sun's visibility for what only the direct sun makes (a glint, a sparkle, the sun on the bed): none inside a cast
-// shadow while the sun shines in the gaps, cloud or not.
+// Half-step cloud-shadow softening (#316, sunVisibility): where a drifting cloud passes over a cast shadow, how far the
+// painted colour softens toward the unshadowed colour (paintBands, snowPaint), the light it would have with no shadow
+// (gLightOpen), and the light the same shadow has in the sunlit gaps (gLightGap, for the ceiling); 0 elsewhere. gVisGap is
+// the sun's visibility in the gaps' light. gSunVis is the sun's visibility for direct-sun effects (glints, sparkle, bed
+// caustics): none inside a cast shadow while the sun shines in the gaps, cloud or not.
 float gOpen = 0.0;
 float gLightOpen = 1.0;
 float gLightGap = 1.0;
 float gVisGap = 1.0;
 float gSunVis = 1.0;
-// 1 where the paint isn't exposed after (exposeHere: the ice, which the water blends as it is), so c's ceiling compares
+// 1 where the paint isn't exposed after (exposeHere: the ice, which the water blends as it is), so the ceiling compares
 // the colours as they are; 0, exposed, everywhere else.
 float gUnexposed = 0.0;
-// c: the same paint in the gaps (paintBands' 'gap'), less this paint brought to the gaps' exposure: what frostPaint adds
-// to its paint for the same paint (and what was laid over it since) in the gaps.
+// The same paint in the gaps (paintBands' 'gap'), less this paint brought to the gaps' exposure: what frostPaint adds to
+// its paint for the same paint (and what was laid over it since) in the gaps.
 vec3 gGapShift = vec3(0.0);
 // The exposures under the cloud here and in the gaps, as the paint will be (gUnexposed).
 float exposeCloud() { return gUnexposed > 0.5 ? 1.0 : mix(uLightExposure, uCloudBands.w, gCloud); }
 float exposeGap() { return gUnexposed > 0.5 ? 1.0 : uLightExposure; }
 // 'lift': the light the cast shadow takes away here; 'toGap': what the gaps' light (sunLightGap, gVisGap) adds to it.
 void lightOpen(float light, float lift, float toGap) { if (gOpen > 0.0) { gLightOpen = light + lift; gLightGap = light + toGap; } }
-// The share of the way from the shadow's colour here ('shut') to the open colour: b's, gOpen; c's no more than keeps it
-// as dark, exposed (exposeHere), as the same shadow in the gaps' light ('gap'), so a shadow is never lighter under a
-// cloud than it is in the sun beside it.
+// How far to soften from the shadow's colour ('shut') toward the unshadowed colour ('open'): at most gOpen, and never
+// lighter (as exposed) than the same shadow in the gaps' light ('gap').
 float openShare(vec3 shut, vec3 open, vec3 gap) {
-  if (uCloudShadow < 2.5) return gOpen;
   vec3 lum = vec3(0.2126, 0.7152, 0.0722);
   float e = exposeCloud(), ys = dot(shut, lum) * e, yo = dot(open, lum) * e;
   return clamp(min(gOpen, (dot(gap, lum) * exposeGap() - ys) / max(yo - ys, 1e-6)), 0.0, 1.0);
 }
-// c's ceiling: a shadow already lighter under the cloud than in the gaps (the cloud's flatter light lifts a low sun's
-// dim faces, at dusk) darkened to the gaps' (as exposed, exposeCloud and exposeGap), as far as the candidates apply
-// (uCloudPart).
+// Gap ceiling: a shadow already lighter under the cloud than in the gaps (the cloud's flatter light lifts a low sun's dim
+// faces, at dusk) is darkened to the gaps' luminance (as exposed, exposeCloud and exposeGap), weighted by uCloudPart.
 vec3 gapCeiling(vec3 c, vec3 gap) {
-  if (uCloudShadow < 2.5) return c;
   vec3 lum = vec3(0.2126, 0.7152, 0.0722);
   float y = dot(c, lum) * exposeCloud(), yg = dot(gap, lum) * exposeGap();
   return y > yg ? c * mix(1.0, yg / y, uCloudPart) : c;
@@ -317,20 +311,13 @@ float sunVisibility(vec3 worldPos, vec3 n, float brush) {
   // The brush wobbles where the edge is sampled, so a shadow's border is painted rather than ruled.
   vec2 wob = vec2(brush, snoise(worldPos.xz * 1.7 + 9.0)) * uShadowTexel * 2.5;
   vec3 overcast = overcastHere();
-  // TEMPORARY (#316): the look candidates for a cast shadow under a cloud, while the sun shines in the gaps between the
-  // clouds (uCloudPart; once the sky closes every candidate eases into the old look). In the old look (orig) a cloud
-  // took most of the shadow away by lifting its light (UNDER_CLOUD_FADE), which swept the shadow up through the
-  // half-tone into the lit band as the cloud's edge crossed it (a moving seam), and shrank and widened it as its soft
-  // edge crossed the bands: shadows brightened, slid and banded at the cloud's edge. Every candidate keeps the light in a
-  // shadow the gaps' (its shape and strength), so nothing crosses a band as a cloud passes; b and c then soften the
-  // shadow in its colour, part of the way to the colour there with no shadow (gOpen, paintBands), which can't light a
-  // shadow past the open colour:
-  //   a, a veil: no softening; the cloud dims and cools the shadow with the ground round it, a darker shadow.
-  //   b, a dissolve: most of the way (UNDER_CLOUD_FADE), to a faint trace.
-  //   c, a half step: some of the way (UNDER_CLOUD_CAP), and never lighter than the shadow is in the sun (openShare).
-  bool cand = gCloud > 0.0 && uCloudShadow > 0.5 && uCloudPart > 0.0;
+  // Half-step cloud-shadow softening (#316): while the sun shines in the gaps between clouds (uCloudPart; easing back to the
+  // closed-sky look once cover closes), keep the cast shadow's light at the gaps' shape and strength so nothing steps across
+  // tone bands as a cloud rim passes, then soften the shadow in painted colour at most halfway (UNDER_CLOUD_CAP) toward the
+  // unshadowed colour, never lighter than the shadow in the sun (openShare, gapCeiling).
+  bool part = gCloud > 0.0 && uCloudPart > 0.0;
   float fade = overcast.y;
-  if (cand) {
+  if (part) {
     fade = mix(overcast.y, uOvercast.y, uCloudPart);
     overcast.z = mix(overcast.z, uOvercast.z, uCloudPart);
   }
@@ -345,12 +332,12 @@ float sunVisibility(vec3 worldPos, vec3 n, float brush) {
   vis /= 8.0;
   float lit = mix(vis, 1.0, fade);
   gSunVis = lit;
-  if (cand) {
-    // The direct sun: none where the shadow map is blocked (not the shadow's lift, which is the sky's light), easing
-    // into the old look as the sky closes (uCloudPart) and in from the gaps' over the cloud's edge (gCloud to 0.1).
+  if (part) {
+    // Direct sun: none where the shadow map is blocked (not the sky-light lift), easing into the closed-sky value as the sky
+    // closes (uCloudPart) and in from the gaps' value over the cloud's edge (gCloud to 0.1).
     gSunVis = mix(mix(vis, 1.0, overcast.y), vis, uCloudPart * min(gCloud * 10.0, 1.0));
     gVisGap = mix(vis, 1.0, uOvercast.y);
-    if (uCloudShadow > 1.5 && vis < 1.0) gOpen = gCloud * uCloudPart * (uCloudShadow > 2.5 ? ${UNDER_CLOUD_CAP.toFixed(2)} : ${UNDER_CLOUD_FADE.toFixed(2)});
+    if (vis < 1.0) gOpen = gCloud * uCloudPart * ${UNDER_CLOUD_CAP.toFixed(2)};
   }
   return lit;
 }
@@ -373,7 +360,7 @@ float sunLight(vec3 n, float wrap) {
   float sun = clamp((rel + wrap) / (1.0 + wrap), 0.0, 1.0);
   return mix(sun, clamp(0.5 + 0.5 * n.y, 0.0, 1.0), overcastHere().x);
 }
-// TEMPORARY (#316): sunLight in the gaps between the clouds (their sky's share, not the cloud's), from copies as bandsOf.
+// sunLight in the gaps between the clouds (their sky's share, not the cloud's), from copies as bandsOf (#316).
 float sunLightGap(vec3 n, float wrap) {
   n *= uCloudOne;
   float rel = dot(n, uSunDir) / max(uSunDir.y, 0.3);
@@ -388,7 +375,7 @@ float contourAngle(vec3 n, float fallback) {
   return mod(atan(v.y, v.x) * 0.5, 3.14159265);
 }
 
-// TEMPORARY (#316): paintBands' colour for a surface ('lab', OKLab) in the light with 'cloud' of a cloud's shade over it.
+// paintBands' colour for a surface ('lab', OKLab) in the light with 'cloud' of a cloud's shade over it (#316).
 // The same sums, worked out again from copies the compiler can't merge with paintBands' own (each input multiplied by
 // uCloudOne, always 1): merged, they change how it rounds paintBands' own sums, and a frame without a cloud by a bit.
 vec3 bandsOf(vec3 lab, float light, float soft, float upness, float cloud) {
@@ -423,14 +410,14 @@ vec3 paintBands(vec3 base, float light, float soft, float upness) {
   // The sky fills the shade from above; the sun tints the lit band.
   vec3 sky = skyTint() * (0.8 + 0.2 * upness);
   vec3 painted = mix(col * sky, col * sunTint(), t2 * 0.85 + t1 * 0.15);
-  // TEMPORARY (#316): a cast shadow under a cloud softened in its colour, towards the colour with no shadow (gOpen); c
-  // no lighter than the same shadow in the gaps' light (openShare, gapCeiling).
+  // Half-step cloud-shadow softening (#316): soften a cast shadow under a cloud in painted colour toward the unshadowed colour
+  // (gOpen), never lighter than the same shadow in the gaps' light (openShare, gapCeiling).
   if (gOpen > 0.0) {
     vec3 lab1 = linToOklab(base * uCloudOne);
     vec3 open = bandsOf(lab1, gLightOpen, soft, upness, gCloud);
-    vec3 gap = uCloudShadow > 2.5 ? bandsOf(lab1, gLightGap, soft, upness, 0.0) : painted;
+    vec3 gap = bandsOf(lab1, gLightGap, soft, upness, 0.0);
     painted = gapCeiling(mix(painted, open, openShare(painted, open, gap)), gap);
-    if (uCloudShadow > 2.5) gGapShift = gap - painted * (exposeCloud() / exposeGap());
+    gGapShift = gap - painted * (exposeCloud() / exposeGap());
   }
   return painted;
 }

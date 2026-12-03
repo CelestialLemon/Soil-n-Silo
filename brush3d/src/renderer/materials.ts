@@ -97,9 +97,8 @@ export function createSharedUniforms() {
     uCloudBands: { value: new THREE.Vector4(0, 0.3, 0.1, 1) },
     uCloudTint: { value: new THREE.Vector2(0, 0) },
     uLightExposure: { value: 1 },
-    uCloudShadow: { value: 3 },   // TEMPORARY (#316): the cast shadows' look under a cloud (Settings.cloudShadow)
-    uCloudOne: { value: 1 },      // TEMPORARY (#316): always 1 (glsl.ts bandsOf)
-    uCloudPart: { value: 0 },     // TEMPORARY (#316): how far the gaps between the clouds are in the sun (CLOUD_LIGHT)
+    uCloudOne: { value: 1 },      // always 1: keeps bandsOf copies independent from paintBands' rounding (glsl.ts)
+    uCloudPart: { value: 0 },     // how far the gaps between the clouds are in the sun (CLOUD_LIGHT, #316)
     // The sky the water and the solar glass mirror (MIRROR_SKY): the sky map, the gaps' sky and the clouds' colours.
     uSkyMap: { value: null as THREE.Texture | null },
     uSkyRect: { value: new THREE.Vector4(-128, -128, 1 / 256, 1 / 256) },
@@ -691,7 +690,7 @@ void main() {
 #endif
   // Wet (#11, wet.ts): the earth muddy, then the paint darker and richer once lit (wetFinish).
   if (uGroundOn > 0.5 && wetAt(p) > 0.0) base = wetBase(base);
-  // TEMPORARY (#316): its light with no cast shadow, and in the gaps' light.
+  // Light with no cast shadow, and in the gaps' light, for half-step cloud-shadow softening (#316).
   lightOpen(light, sunLight(n, 0.3) * (1.0 - floor_) * (1.0 - vis), sunLightGap(n, 0.3) * mix(floor_, 1.0, gVisGap) - sunLight(n, 0.3) * mix(floor_, 1.0, vis));
   vec3 col = paintBands(base, light, 0.05, n.y * 0.5 + 0.5);
   col = wetFinish(col);
@@ -804,7 +803,7 @@ void main() {
   light -= (1.0 - smoothstep(-1.0, 0.6, c.y)) * 0.06;
   // Wet (#11, wet.ts): darker and richer once lit (wetFinish).
   if (uGroundOn > 0.5 && wetAt(p) > 0.0) base = wetBase(base);
-  // TEMPORARY (#316): its light with no cast shadow, and in the gaps' light.
+  // Light with no cast shadow, and in the gaps' light (#316).
   float litGap = sunLightGap(n, 0.35);
   lightOpen(light, lit * (1.0 - vis) * (0.68 - nCanopy.y * 0.12),
     litGap * mix(0.32, 1.0, gVisGap) - lit * mix(0.32, 1.0, vis) - nCanopy.y * 0.12 * (litGap * gVisGap - lit * vis));
@@ -867,7 +866,7 @@ void main() {
   light += (vBlade.x - 0.5) * 0.1;
   // Wet (#11, wet.ts): darker and richer once lit (wetFinish).
   if (uGroundOn > 0.5 && wetAt(p) > 0.0) base = wetBase(base);
-  // TEMPORARY (#316): its light with no cast shadow, and in the gaps' light.
+  // Light with no cast shadow, and in the gaps' light (#316).
   lightOpen(light, sunLight(n, 0.3) * 0.82 * (1.0 - vis), sunLightGap(n, 0.3) * mix(0.18, 1.0, gVisGap) - sunLight(n, 0.3) * mix(0.18, 1.0, vis));
   vec3 col = paintBands(base, light, 0.06, 0.8);
   col = wetFinish(col);
@@ -919,7 +918,7 @@ void main() {
     float g = snoise(vec2(vUv.x * 1.5, vUv.y * 24.0)) * 0.5 + 0.5;
     base = oklabToLin(lchShift(linToOklab(base), (g - 0.5) * 0.05, 1.0, 0.0));
   }
-  // TEMPORARY (#316): its light with no cast shadow, and in the gaps' light.
+  // Light with no cast shadow, and in the gaps' light (#316).
   lightOpen(light, sunLight(n, 0.2) * 0.8 * (1.0 - vis), sunLightGap(n, 0.2) * mix(0.2, 1.0, gVisGap) - sunLight(n, 0.2) * mix(0.2, 1.0, vis));
   vec3 col = paintBands(base, light, 0.02, n.y * 0.5 + 0.5);
   if (finish > 2.5) {
@@ -1305,7 +1304,7 @@ void main() {
       }
       if (iceCover + rim > 0.001) {
         float lightI = sunLight(n, 0.3) * mix(0.3, 1.0, vis);
-        // TEMPORARY (#316): the ice's light with no cast shadow, and in the gaps' light (snowPaint); its paint unexposed.
+        // The ice's light with no cast shadow, and in the gaps' light (snowPaint); its paint is blended unexposed (#316).
         gUnexposed = 1.0;
         lightOpen(lightI, sunLight(n, 0.3) * 0.7 * (1.0 - vis), sunLightGap(n, 0.3) * mix(0.3, 1.0, gVisGap) - lightI);
         // Black ice: dark, the bed faint through it, and glossy: the sky and the banks mirrored whole, not broken by ripples.

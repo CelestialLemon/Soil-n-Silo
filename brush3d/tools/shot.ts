@@ -4,13 +4,16 @@
 // See tools/browser.ts for the environment it reads.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { gpuName, launch, open } from './browser.ts';
+import { gpuName, launch, open, resetPage } from './browser.ts';
 
 const [out = 'out', ...queries] = process.argv.slice(2);
 await mkdir(out, { recursive: true });
-const { browser, page } = await launch();
+const list = queries.length ? queries : [''];
+const { browser, page: firstPage } = await launch();
+let page = firstPage;
 try {
-  for (const [i, q] of (queries.length ? queries : ['']).entries()) {
+  for (const [i, q] of list.entries()) {
+    if (i > 0) page = await resetPage(browser, page);
     await open(page, q);
     const t0 = Date.now();
     const data = await page.evaluate('window.__shot()') as string;

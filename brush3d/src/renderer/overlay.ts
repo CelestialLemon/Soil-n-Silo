@@ -90,8 +90,8 @@ vec3 groundTools(vec3 col, vec3 p, vec3 n, float light) {
     vec4 o = toolsOverlayAt(t);
     if (o.a > 0.0) {
       float lit = uToolsOverlayLook.x;
-      // Painted in the land's light (the bands it was painted with), or as in full sun wherever it lies.
-      // (TEMPORARY, #316: its light with no cast shadow and in the gaps' light, as the land's, gLightOpen and gLightGap.)
+      // Painted in the land's light (the bands it was painted with), or as in full sun wherever it lies (preserving the
+      // land's cloud-shadow light state across the nested paintBands call, #316).
       float landOpen = gLightOpen, landGap = gLightGap;
       vec3 landShift = gGapShift;
       gLightOpen = mix(1.0, landOpen, lit);

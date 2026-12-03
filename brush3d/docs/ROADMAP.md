@@ -307,6 +307,12 @@ Planned 2026-10-30 as epic #3, with its tasks #6 to #14, #18 and #19 (see Now).
   rare sight, so the game asks for it now and then (`setWeather`'s `sunUnder`, 0 if left out; `?sunUnder=1` in the
   demo), and it's light only: the cloud field and the panels' power don't change. `tools/video.ts sunset` and `sunrise`
   (QUERY="cloud=1&sunUnder=1") show the sun sinking and rising under the deck.
+  Since, Soil-n-Silo#316 (2026-12-03, PR #321, the developer's pick "half step" over "veil" and "dissolve"): under a
+  drifting cloud patch, cast tree and building shadows no longer lift their light into the lit band (which banded, slid
+  and shrank them at the cloud rim) or leak direct-sun glints/caustics into blocked pixels. Instead they keep their shape
+  and soften in painted colour at most halfway (`UNDER_CLOUD_CAP`, 0.5) toward the unshadowed colour, capped so a cast
+  shadow under a cloud is never lighter than the same shadow in a sunlit gap (including dusk, snow, frost and ice),
+  easing back to the closed-sky look as cover closes. Clear and full-overcast frames stay byte-identical.
 
 - **Mist and fog (#9, part 1, merged in #33).** The haze from `setWeather` lies on the land: thickest low down and thinning
   to its top, so a shallow mist pools along the water and in the hollows and a deep fog veils the land while roofs and
