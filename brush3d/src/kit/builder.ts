@@ -137,10 +137,11 @@ export class MeshBuilder {
   markTree(start: number, t: TreeSpec, share: (y: number) => number) {
     if (!this.tree || !this.treeId) throw new Error(`a ${this.kind} mesh has no trees`);
     const id = this.trees.push(t) - 1;
-    const td = this.tree.data, tid = this.treeId.data, pd = this.pos.data;
     for (let i = start; i < this.vertexCount; i++) {
-      td[i * 4] = t.x; td[i * 4 + 1] = t.z; td[i * 4 + 2] = t.height; td[i * 4 + 3] = share(pd[i * 3 + 1]);
-      tid[i] = id;
+      const s = share(this.pos.data[i * 3 + 1]);
+      const td = this.tree.data;
+      td[i * 4] = t.x; td[i * 4 + 1] = t.z; td[i * 4 + 2] = t.height; td[i * 4 + 3] = s;
+      this.treeId.data[i] = id;
     }
   }
 
@@ -195,14 +196,14 @@ export class MeshBuilder {
    */
   build(slots?: readonly number[]) {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos.toFloat32(), 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm.slice(), 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col.slice(), 3));
-    g.setAttribute('aPaint', new THREE.Float32BufferAttribute(this.paint.slice(), 4));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv.slice(), 2));
-    if (this.extraName && this.extra) g.setAttribute(this.extraName, new THREE.Float32BufferAttribute(this.extra.slice(), this.extraSize));
-    if (this.tree) g.setAttribute('aTree', new THREE.Float32BufferAttribute(this.tree.slice(), 4));
-    if (this.treeId) { g.setAttribute('aTreeId', new THREE.Float32BufferAttribute(this.treeId.slice(), 1)); g.userData.trees = this.trees; }
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos.toFloat32(), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.nrm.slice(), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col.slice(), 3));
+    g.setAttribute('aPaint', new THREE.BufferAttribute(this.paint.slice(), 4));
+    g.setAttribute('uv', new THREE.BufferAttribute(this.uv.slice(), 2));
+    if (this.extraName && this.extra) g.setAttribute(this.extraName, new THREE.BufferAttribute(this.extra.slice(), this.extraSize));
+    if (this.tree) g.setAttribute('aTree', new THREE.BufferAttribute(this.tree.slice(), 4));
+    if (this.treeId) { g.setAttribute('aTreeId', new THREE.BufferAttribute(this.treeId.slice(), 1)); g.userData.trees = this.trees; }
     if (slots && this.parts && this.hasParts) {
       const used = new Set<number>(), src = this.parts.view(), out = new Float32Array(src.length);
       for (let i = 0; i < src.length; i++) {
@@ -211,11 +212,11 @@ export class MeshBuilder {
         used.add(slots[p - 1]);
         out[i] = slots[p - 1] + 1;
       }
-      g.setAttribute('aPart', new THREE.Float32BufferAttribute(out, 1));
+      g.setAttribute('aPart', new THREE.BufferAttribute(out, 1));
       g.userData.parts = used;
     }
-    if (this.vertexCount > 65535) g.setIndex(new THREE.Uint32BufferAttribute(this.index.slice(), 1));
-    else g.setIndex(new THREE.Uint16BufferAttribute(new Uint16Array(this.index.view()), 1));
+    if (this.vertexCount > 65535) g.setIndex(new THREE.BufferAttribute(this.index.slice(), 1));
+    else g.setIndex(new THREE.BufferAttribute(new Uint16Array(this.index.view()), 1));
     return g;
   }
 }

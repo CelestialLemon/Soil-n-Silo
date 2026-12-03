@@ -55,13 +55,17 @@ export async function launch(): Promise<{ browser: Browser; page: Page }> {
  */
 export async function resetPage(browser: Browser, page: Page): Promise<Page> {
   await page.goto('about:blank', { waitUntil: 'domcontentloaded' }).catch(() => {});
-  await page.close().catch(() => {});
+  try {
+    await page.close();
+  } catch (err) {
+    if (!page.isClosed()) throw err;
+  }
   return setupPage(browser);
 }
 
 /** Opens the demo in shot mode with a query and waits for its hooks. */
 export async function open(page: Page, query: string, dpr = 1) {
-  await page.goto(`${BASE}/?shot&still&dpr=${dpr}&${query}`, { waitUntil: 'load' });
+  await page.goto(`${BASE}/?shot&still&dpr=${dpr}&${query}`, { waitUntil: 'load', timeout: 120000 });
   await page.waitForFunction('window.__shot !== undefined', { timeout: 120000 });
 }
 
