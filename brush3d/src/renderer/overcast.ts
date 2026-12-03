@@ -85,6 +85,11 @@ export const gapCover = (cover: number) => {
  * darkening under things takes over (shadowFade, shadowLift).
  */
 export const UNDER_CLOUD_FADE = 0.8;
+/**
+ * How far a drifting cloud softens a cast shadow at most in painted colour (Soil-n-Silo#316, "half step"): up to halfway
+ * toward the unshadowed colour, and never lighter than the same shadow in a sunlit gap.
+ */
+export const UNDER_CLOUD_CAP = 0.5;
 /** How strong the cloud shadows are by the moon, of the sun's (the developer's "yes, faintly", 2026-10-31). */
 export const CLOUD_NIGHT = 0.4;
 /**

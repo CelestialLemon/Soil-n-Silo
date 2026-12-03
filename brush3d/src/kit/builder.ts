@@ -7,24 +7,99 @@ export type Paint = readonly [variation: number, brush: number, angle: number, r
 
 export const PLAIN: Paint = [0, 1, 0, 0];
 
+/** Growable Float32Array buffer: avoids 8-byte JS number[] overhead while building large scenes. */
+class FloatBuf {
+  data = new Float32Array(256);
+  length = 0;
+  private grow(need: number) {
+    if (need <= this.data.length) return;
+    let cap = this.data.length;
+    while (cap < need) cap = Math.max(cap + 256, Math.ceil(cap * 1.5));
+    const next = new Float32Array(cap);
+    next.set(this.data.subarray(0, this.length));
+    this.data = next;
+  }
+  push1(a: number) { this.grow(this.length + 1); this.data[this.length++] = a; }
+  push2(a: number, b: number) {
+    const n = this.length; this.grow(n + 2);
+    this.data[n] = a; this.data[n + 1] = b; this.length = n + 2;
+  }
+  push3(a: number, b: number, c: number) {
+    const n = this.length; this.grow(n + 3);
+    this.data[n] = a; this.data[n + 1] = b; this.data[n + 2] = c; this.length = n + 3;
+  }
+  push4(a: number, b: number, c: number, d: number) {
+    const n = this.length; this.grow(n + 4);
+    this.data[n] = a; this.data[n + 1] = b; this.data[n + 2] = c; this.data[n + 3] = d; this.length = n + 4;
+  }
+  slice() { return this.data.slice(0, this.length); }
+}
+
+/** Growable Uint32Array buffer for triangle indices. */
+class UintBuf {
+  data = new Uint32Array(256);
+  length = 0;
+  private grow(need: number) {
+    if (need <= this.data.length) return;
+    let cap = this.data.length;
+    while (cap < need) cap = Math.max(cap + 256, Math.ceil(cap * 1.5));
+    const next = new Uint32Array(cap);
+    next.set(this.data.subarray(0, this.length));
+    this.data = next;
+  }
+  push1(a: number) { this.grow(this.length + 1); this.data[this.length++] = a; }
+  push3(a: number, b: number, c: number) {
+    const n = this.length; this.grow(n + 3);
+    this.data[n] = a; this.data[n + 1] = b; this.data[n + 2] = c; this.length = n + 3;
+  }
+  push6(a: number, b: number, c: number, d: number, e: number, f: number) {
+    const n = this.length; this.grow(n + 6);
+    this.data[n] = a; this.data[n + 1] = b; this.data[n + 2] = c;
+    this.data[n + 3] = d; this.data[n + 4] = e; this.data[n + 5] = f;
+    this.length = n + 6;
+  }
+  view() { return this.data.subarray(0, this.length); }
+  slice() { return this.data.slice(0, this.length); }
+}
+
+/** Growable Float64Array buffer for positions read back at Float64 precision by markTree/heightsSince before Float32 upload. */
+class Float64Buf {
+  data = new Float64Array(256);
+  length = 0;
+  private grow(need: number) {
+    if (need <= this.data.length) return;
+    let cap = this.data.length;
+    while (cap < need) cap = Math.max(cap + 256, Math.ceil(cap * 1.5));
+    const next = new Float64Array(cap);
+    next.set(this.data.subarray(0, this.length));
+    this.data = next;
+  }
+  push3(a: number, b: number, c: number) {
+    const n = this.length; this.grow(n + 3);
+    this.data[n] = a; this.data[n + 1] = b; this.data[n + 2] = c; this.length = n + 3;
+  }
+  toFloat32() { return new Float32Array(this.data.subarray(0, this.length)); }
+}
+
 /** Accumulates one mesh's vertices with the attributes its material kind reads. */
 export class MeshBuilder {
-  private pos: number[] = []; private nrm: number[] = []; private col: number[] = []; private paint: number[] = [];
-  private uv: number[] = []; private extra: number[] = []; private index: number[] = [];
+  private pos = new Float64Buf(); private nrm = new FloatBuf(); private col = new FloatBuf(); private paint = new FloatBuf();
+  private uv = new FloatBuf(); private extra: FloatBuf | null; private index = new UintBuf();
   /** Each vertex's tree for the wind (its foot's x and z, its height, how much of the crown's movement the vertex takes); zero
    * where it isn't part of one. Wood and leaves only. */
-  private tree: number[] | null;
+  private tree: FloatBuf | null;
   /**
    * Each vertex's tree, as an index into `trees` (the renderer renumbers them across meshes; see BrushRenderer.add), or -1
    * for none: what a tree is made of, to sway with it and to go with it (BrushRenderer.removeTree).
    */
-  private treeId: number[] | null;
+  private treeId: FloatBuf | null;
   private readonly trees: TreeSpec[] = [];
   /**
    * Each vertex's part (ModelSet, Soil-n-Silo#205): 1 + its index among the set's parts, 0 for none. Inked and planted
    * meshes, and smoke (its puffs' chimney) only.
    */
-  private parts: number[] | null;
+  private parts: UintBuf | null;
+  private anyPart = false;
   /** The part the vertices made from here on are of (see `parts`). */
   part = 0;
   private readonly extraName: string | null;
@@ -37,20 +112,21 @@ export class MeshBuilder {
     const cards = kind === 'foliage' || kind === 'smoke';
     this.extraName = cards ? 'aCard' : kind === 'grass' ? 'aBlade' : null;
     this.extraSize = cards || kind === 'grass' ? 4 : 0;
-    this.tree = kind === 'paint' || kind === 'foliage' ? [] : null;
-    this.treeId = this.tree ? [] : null;
-    this.parts = kind === 'ink' || kind === 'paint' || kind === 'smoke' ? [] : null;
+    this.extra = this.extraSize > 0 ? new FloatBuf() : null;
+    this.tree = kind === 'paint' || kind === 'foliage' ? new FloatBuf() : null;
+    this.treeId = this.tree ? new FloatBuf() : null;
+    this.parts = kind === 'ink' || kind === 'paint' || kind === 'smoke' ? new UintBuf() : null;
   }
 
   get vertexCount() { return this.pos.length / 3; }
 
   vertex(p: THREE.Vector3Like, n: THREE.Vector3Like, c: THREE.Color, paint: Paint, uv: [number, number] = [0, 0], extra: number[] = []) {
-    this.pos.push(p.x, p.y, p.z); this.nrm.push(n.x, n.y, n.z); this.col.push(c.r, c.g, c.b);
-    this.paint.push(...paint); this.uv.push(...uv);
-    for (let i = 0; i < this.extraSize; i++) this.extra.push(extra[i] ?? 0);
-    this.tree?.push(0, 0, 0, 0);
-    this.treeId?.push(-1);
-    this.parts?.push(this.part);
+    this.pos.push3(p.x, p.y, p.z); this.nrm.push3(n.x, n.y, n.z); this.col.push3(c.r, c.g, c.b);
+    this.paint.push4(paint[0], paint[1], paint[2], paint[3]); this.uv.push2(uv[0], uv[1]);
+    if (this.extra) this.extra.push4(extra[0] ?? 0, extra[1] ?? 0, extra[2] ?? 0, extra[3] ?? 0);
+    this.tree?.push4(0, 0, 0, 0);
+    this.treeId?.push1(-1);
+    if (this.parts) { this.parts.push1(this.part); if (this.part > 0) this.anyPart = true; }
     return this.vertexCount - 1;
   }
 
@@ -62,8 +138,10 @@ export class MeshBuilder {
     if (!this.tree || !this.treeId) throw new Error(`a ${this.kind} mesh has no trees`);
     const id = this.trees.push(t) - 1;
     for (let i = start; i < this.vertexCount; i++) {
-      this.tree[i * 4] = t.x; this.tree[i * 4 + 1] = t.z; this.tree[i * 4 + 2] = t.height; this.tree[i * 4 + 3] = share(this.pos[i * 3 + 1]);
-      this.treeId[i] = id;
+      const s = share(this.pos.data[i * 3 + 1]);
+      const td = this.tree.data;
+      td[i * 4] = t.x; td[i * 4 + 1] = t.z; td[i * 4 + 2] = t.height; td[i * 4 + 3] = s;
+      this.treeId.data[i] = id;
     }
   }
 
@@ -78,18 +156,19 @@ export class MeshBuilder {
     if (!this.treeId || start >= this.vertexCount) return;
     let id = this.trees.indexOf(t);
     if (id < 0) id = this.trees.push(t) - 1;
-    for (let i = start; i < this.vertexCount; i++) if (this.treeId[i] < 0) this.treeId[i] = id;
+    const tid = this.treeId.data;
+    for (let i = start; i < this.vertexCount; i++) if (tid[i] < 0) tid[i] = id;
   }
 
   /** The heights of the vertices from 'start' on. */
   heightsSince(start: number) {
-    const ys: number[] = [];
-    for (let i = start; i < this.vertexCount; i++) ys.push(this.pos[i * 3 + 1]);
+    const ys: number[] = [], pd = this.pos.data;
+    for (let i = start; i < this.vertexCount; i++) ys.push(pd[i * 3 + 1]);
     return ys;
   }
 
-  tri(a: number, b: number, c: number) { this.index.push(a, b, c); }
-  quad(a: number, b: number, c: number, d: number) { this.index.push(a, b, c, a, c, d); }
+  tri(a: number, b: number, c: number) { this.index.push3(a, b, c); }
+  quad(a: number, b: number, c: number, d: number) { this.index.push6(a, b, c, a, c, d); }
 
   /** Appends a three.js geometry (indexed or not), transformed, in one colour. */
   addGeometry(geo: THREE.BufferGeometry, matrix: THREE.Matrix4, c: THREE.Color, paint: Paint) {
@@ -103,12 +182,12 @@ export class MeshBuilder {
       w.fromBufferAttribute(n, i).applyMatrix3(nm).normalize();
       this.vertex(v, w, c, paint, uv ? [uv.getX(i), uv.getY(i)] : [0, 0]);
     }
-    if (g.index) for (let i = 0; i < g.index.count; i++) this.index.push(base + g.index.getX(i));
-    else for (let i = 0; i < p.count; i++) this.index.push(base + i);
+    if (g.index) for (let i = 0; i < g.index.count; i++) this.index.push1(base + g.index.getX(i));
+    else for (let i = 0; i < p.count; i++) this.index.push1(base + i);
   }
 
   /** Whether any vertex is of a part. */
-  get hasParts() { return !!this.parts?.some((p) => p > 0); }
+  get hasParts() { return this.anyPart; }
 
   /**
    * The mesh. `slots` gives each part's slot in the renderer's parts (Parts.add, by the index the vertices carry): the
@@ -117,21 +196,27 @@ export class MeshBuilder {
    */
   build(slots?: readonly number[]) {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('normal', new THREE.Float32BufferAttribute(this.nrm, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.setAttribute('aPaint', new THREE.Float32BufferAttribute(this.paint, 4));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(this.uv, 2));
-    if (this.extraName) g.setAttribute(this.extraName, new THREE.Float32BufferAttribute(this.extra, this.extraSize));
-    if (this.tree) g.setAttribute('aTree', new THREE.Float32BufferAttribute(this.tree, 4));
-    if (this.treeId) { g.setAttribute('aTreeId', new THREE.Float32BufferAttribute(this.treeId, 1)); g.userData.trees = this.trees; }
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos.toFloat32(), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.nrm.slice(), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col.slice(), 3));
+    g.setAttribute('aPaint', new THREE.BufferAttribute(this.paint.slice(), 4));
+    g.setAttribute('uv', new THREE.BufferAttribute(this.uv.slice(), 2));
+    if (this.extraName && this.extra) g.setAttribute(this.extraName, new THREE.BufferAttribute(this.extra.slice(), this.extraSize));
+    if (this.tree) g.setAttribute('aTree', new THREE.BufferAttribute(this.tree.slice(), 4));
+    if (this.treeId) { g.setAttribute('aTreeId', new THREE.BufferAttribute(this.treeId.slice(), 1)); g.userData.trees = this.trees; }
     if (slots && this.parts && this.hasParts) {
-      const used = new Set<number>();
-      g.setAttribute('aPart', new THREE.Float32BufferAttribute(this.parts.map((p) => { if (!p) return 0; used.add(slots[p - 1]); return slots[p - 1] + 1; }), 1));
+      const used = new Set<number>(), src = this.parts.view(), out = new Float32Array(src.length);
+      for (let i = 0; i < src.length; i++) {
+        const p = src[i];
+        if (!p) continue;
+        used.add(slots[p - 1]);
+        out[i] = slots[p - 1] + 1;
+      }
+      g.setAttribute('aPart', new THREE.BufferAttribute(out, 1));
       g.userData.parts = used;
     }
-    if (this.vertexCount > 65535) g.setIndex(new THREE.Uint32BufferAttribute(this.index, 1));
-    else g.setIndex(this.index);
+    if (this.vertexCount > 65535) g.setIndex(new THREE.BufferAttribute(this.index.slice(), 1));
+    else g.setIndex(new THREE.BufferAttribute(new Uint16Array(this.index.view()), 1));
     return g;
   }
 }

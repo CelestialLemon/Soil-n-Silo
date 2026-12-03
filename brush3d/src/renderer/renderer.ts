@@ -1254,6 +1254,9 @@ export class BrushRenderer {
     s.uOvercast.value.set(shape * rs.sky, shape * rs.shadowFade, shape * rs.shadowBlur);
     s.uCloudOvercast.value.set(rs.sky, THREE.MathUtils.lerp(THREE.MathUtils.lerp(UNDER_CLOUD_FADE, r.shadowFade, lift), rs.shadowFade, g), rs.shadowBlur);
     s.uCloudStrength.value = strength;
+    // Fully active while the gaps are in the sun; easing into the closed-sky look over the gaps' last turn to overcast
+    // (from 0.95), so a closed sky — including a golden break under a deck — renders identically to before (#316).
+    s.uCloudPart.value = THREE.MathUtils.clamp((1 - gap) * 20, 0, 1);
     const az = THREE.MathUtils.degToRad(look.sunAz), el = THREE.MathUtils.degToRad(Math.max(look.sunEl, 4));
     this.sunElNow = look.sunEl;
     s.uSunDir.value.set(Math.cos(az) * Math.cos(el), Math.sin(el), Math.sin(az) * Math.cos(el)).normalize();

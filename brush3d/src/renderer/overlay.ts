@@ -90,8 +90,16 @@ vec3 groundTools(vec3 col, vec3 p, vec3 n, float light) {
     vec4 o = toolsOverlayAt(t);
     if (o.a > 0.0) {
       float lit = uToolsOverlayLook.x;
-      // Painted in the land's light (the bands it was painted with), or as in full sun wherever it lies.
+      // Painted in the land's light (the bands it was painted with), or as in full sun wherever it lies (preserving the
+      // land's cloud-shadow light state across the nested paintBands call, #316).
+      float landOpen = gLightOpen, landGap = gLightGap;
+      vec3 landShift = gGapShift;
+      gLightOpen = mix(1.0, landOpen, lit);
+      gLightGap = mix(1.0, landGap, lit);
       vec3 tint = paintBands(toolsSrgbToLin(o.rgb), mix(1.0, light, lit), 0.02, n.y * 0.5 + 0.5);
+      gLightOpen = landOpen;
+      gLightGap = landGap;
+      gGapShift = landShift;
       // How far into the tile from its nearest sides (tiles, and pixels), and whether the tiles across them have another colour.
       vec2 f = fract(q), fw = max(fwidth(q), vec2(1e-5));
       vec2 d = min(f, 1.0 - f), side = d / fw;
